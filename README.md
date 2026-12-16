@@ -56,7 +56,8 @@ The map comes from [OpenFreeMap](https://openfreemap.org)'s vector tiles ([OpenM
 schema, zoom 14), built from [OpenStreetMap](https://www.openstreetmap.org/copyright) data. Place
 search uses [Nominatim](https://nominatim.org), and the font comes from Google Fonts. There is no
 server of its own: scoring runs in the browser, and nothing you draw leaves your device unless you
-save the image. "Use my location" rounds your position to about 100 m before using it.
+save the image. The published site counts page views with Google Analytics, and no drawing or place is
+sent. "Use my location" rounds your position to about 100 m before using it.
 
 ## Development
 

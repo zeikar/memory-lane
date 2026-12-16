@@ -136,6 +136,10 @@ main {
   color: inherit;
 }
 
+.foot .credit {
+  margin: 6px 0 0;
+}
+
 /* Buttons */
 
 .primary,
