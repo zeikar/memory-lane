@@ -13,9 +13,11 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "calibrate": "vitest run --config vitest.calibrate.config.ts --reporter=verbose --silent=false"
+    "calibrate": "vitest run --config vitest.calibrate.config.ts --reporter=verbose --silent=false",
+    "e2e": "playwright test"
   },
   "devDependencies": {
+    "@playwright/test": "1.63.0",
     "typescript": "^7.0.2",
     "vite": "^8.3.5",
     "vitest": "^5.1.0"

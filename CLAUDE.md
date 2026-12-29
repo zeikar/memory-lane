@@ -16,6 +16,9 @@ rest.
 
 - `npm run dev`: dev server at http://localhost:5173/memory-lane/ (the base path is `/memory-lane/`)
 - `npm test`: unit tests (Vitest, `src/**/*.test.ts`)
+- `npm run e2e`: whole rounds on the production build in Chromium, at desktop and phone size
+  (Playwright, `e2e/`). Needs `npx playwright install chromium` once, and again when Playwright's
+  version changes
 - `npm run calibrate`: scoring checks against live map data; run after touching scoring. Needs the
   network, so it isn't in `npm test` or CI
 - `npm run build`: typecheck, then production build to `dist/`
@@ -34,6 +37,8 @@ rest.
 - `src/card.ts`: the 1200×675 share image.
 - `src/main.ts`: screens (start, loading, draw, result), pointer input, undo, reveal animation.
 - `src/style.css`: page styles. Colour tokens on `:root`; the legend colours mirror `INK`.
+- `e2e/round.spec.ts`: the rounds the browser tests play, on the made-up town in `e2e/town.ts`, with
+  search and map data canned so nothing touches the network.
 
 ## Non-obvious decisions
 
@@ -128,6 +133,8 @@ language. In page copy, keep the tone plain and a little dry, like the verdict l
 ## Verifying a change
 
 - Unit tests and `npm run build` for everything. `npm run calibrate` for scoring or street rules.
+- `npm run e2e` for `main.ts`, `index.html` or anything a round goes through. It checks the flow and
+  the score, not how the sheet looks.
 - UI: run the dev server and drive it. If the Playwright MCP browser is busy in another session, a
   Node script using Playwright's `chromium` works the same way. In a page served by the dev
   server, `await import('/memory-lane/src/osm.ts')` gives live `fetchMap` for ad-hoc checks.
@@ -136,6 +143,6 @@ language. In page copy, keep the tone plain and a little dry, like the verdict l
 
 ## Deploy
 
-Push to `main`: `.github/workflows/deploy.yml` runs the tests, builds, and publishes to GitHub
-Pages (source: GitHub Actions). The custom domain comes from the owner's user site, so there is no
-CNAME here.
+Push to `main`: `.github/workflows/deploy.yml` runs the unit tests, builds, runs the browser tests,
+and publishes to GitHub Pages (source: GitHub Actions). The custom domain comes from the owner's user
+site, so there is no CNAME here.

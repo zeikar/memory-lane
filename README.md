@@ -65,6 +65,8 @@ sent. "Use my location" rounds your position to about 100 m before using it.
 npm install
 npm run dev     # http://localhost:5173/memory-lane/
 npm test
+npx playwright install chromium  # once, for the browser tests
+npm run e2e     # whole rounds in a browser
 npm run calibrate  # scoring checks against live map data
 npm run build
 ```
