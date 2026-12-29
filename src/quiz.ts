@@ -1,4 +1,5 @@
-import type { NamedStreet, ScoreResult } from './score';
+import type { Pt } from './geo';
+import { type NamedStreet, type ScoreResult, readDrawing, streetFit } from './score';
 
 /** Streets asked in a round of the one-street-at-a-time level. */
 export const QUESTIONS = 5;
@@ -33,11 +34,59 @@ export function pickQuestions(streets: NamedStreet[], random: () => number = Mat
   return picked.sort((a, b) => b.length - a.length);
 }
 
+/** Below this, an answer counts as missed: the line says what went wrong, and it can be retried. */
+export const MISSED = 65;
+
+/** What a missed answer was instead, when it is clear. */
+export type Slip = { kind: 'other'; name: string | null } | { kind: 'off'; metres: number; towards: string };
+
+const WINDS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
+/** How far off a line can be and still be the right street in the wrong place, in metres. */
+const MAX_OFF = 120;
+
+/**
+ * Works out what went wrong with a missed answer: the line runs along another street, or it is the
+ * right street drawn a little to one side. A score of 0 for a line 50 m off, a finger's width on a
+ * phone, otherwise reads as having drawn the wrong street. `toCome` names the streets still to be
+ * asked, which aren't given away.
+ */
+export function findSlip(street: NamedStreet, strokes: Pt[][], pool: NamedStreet[], toCome: string[]): Slip | null {
+  if (!strokes.length) return null;
+  const drawing = readDrawing(strokes);
+  const fit = streetFit(street, drawing);
+  const own = fit(0, 0);
+  if (own >= MISSED) return null;
+
+  const others = pool
+    .filter((s) => s.name !== street.name)
+    .map((s) => ({ name: s.name, score: streetFit(s, drawing)(0, 0) }))
+    .sort((a, b) => b.score - a.score);
+  const other = others[0];
+  if (other && other.score >= MISSED) return { kind: 'other', name: toCome.includes(other.name) ? null : other.name };
+
+  // Slide the drawing each way and see where it fits best.
+  const step = 10;
+  let best = { score: 0, wind: 0, from: 0, to: 0 };
+  WINDS.forEach((_, wind) => {
+    const angle = (wind * Math.PI) / 4;
+    for (let d = step; d <= MAX_OFF; d += step) {
+      const score = fit(-Math.sin(angle) * d, -Math.cos(angle) * d);
+      if (score > best.score) best = { score, wind, from: d, to: d };
+      // Anywhere within the tolerance fits as well, so the middle of that stretch is the distance.
+      else if (score === best.score && wind === best.wind && d === best.to + step) best.to = d;
+    }
+  });
+  if (best.score < MISSED || best.score < own + 20) return null;
+  return { kind: 'off', metres: Math.round((best.from + best.to) / 2 / 10) * 10, towards: WINDS[best.wind]! };
+}
+
 /** The line under one checked street. Plain and a little dry, like the round's verdict. */
-export function answerLine(r: ScoreResult, skipped: boolean): string {
+export function answerLine(r: ScoreResult, skipped: boolean, slip: Slip | null = null): string {
   if (skipped) return 'Skipped.';
   if (r.score >= 85) return 'Spot on.';
-  if (r.score >= 65) return 'Close, mostly.';
+  if (r.score >= MISSED) return 'Close, mostly.';
+  if (slip?.kind === 'other') return slip.name ? `That's ${slip.name}.` : "That's a different street.";
+  if (slip?.kind === 'off') return `Right idea, about ${slip.metres} m too far ${slip.towards}.`;
   if (r.score >= 40) return 'Roughly there.';
   if (r.score > 0) return 'Somewhere else entirely.';
   return 'Not that one.';

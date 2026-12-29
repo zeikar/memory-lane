@@ -1,6 +1,6 @@
 import { HALF, type Pt } from './geo';
 import type { MapData, Polygon, Road } from './osm';
-import type { Piece, Printed, ScoreResult } from './score';
+import { KNOWN, type Piece, type Printed, type ScoreResult, highlights } from './score';
 
 /** The help levels; `quiz` asks for one street at a time. */
 export type Mode = 'quiz' | 'landmarks' | 'roads' | 'alleys' | 'buildings';
@@ -117,6 +117,11 @@ function fillPolygon(ctx: CanvasRenderingContext2D, poly: Polygon, size: number)
   ctx.fill('evenodd');
 }
 
+/** Left, top, right, bottom, in pixels. */
+type Box = [number, number, number, number];
+
+const overlap = (a: Box, b: Box) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
+
 /** Shortens a label to fit `max` pixels, with an ellipsis. */
 function fitLabel(ctx: CanvasRenderingContext2D, text: string, max: number): string {
   if (ctx.measureText(text).width <= max) return text;
@@ -127,12 +132,14 @@ function fitLabel(ctx: CanvasRenderingContext2D, text: string, max: number): str
 
 /**
  * Named places as dots with labels, to hang a memory on. A label that would collide with one
- * already placed, or run off the sheet, is left out together with its dot.
+ * already placed, or run off the sheet, is left out together with its dot. Returns the space taken,
+ * for the street names to keep clear of. Without `halo`, only the ink goes on: a second pass over a
+ * result's lines, which keeps the names readable without cutting gaps in the lines.
  */
-function drawLandmarks(ctx: CanvasRenderingContext2D, size: number, map: MapData): void {
+export function drawLandmarks(ctx: CanvasRenderingContext2D, size: number, map: MapData, halo = true): Box[] {
   const u = textUnit(size);
   // The scale bar and north arrow (drawFurniture) are already there.
-  const placed: [number, number, number, number][] = [
+  const placed: Box[] = [
     [0, size - 40 * u, 18 * u + size / 5 + 6 * u, size],
     [size - 40 * u, 0, size, 60 * u],
   ];
@@ -145,9 +152,9 @@ function drawLandmarks(ctx: CanvasRenderingContext2D, size: number, map: MapData
     // Some names run a third of the sheet (Prague's university faculties).
     const name = fitLabel(ctx, l.name, size / 4);
     const w = ctx.measureText(name).width;
-    const box: [number, number, number, number] = [x - w / 2 - 3 * u, y - 5 * u, x + w / 2 + 3 * u, y + 20 * u];
+    const box: Box = [x - w / 2 - 3 * u, y - 5 * u, x + w / 2 + 3 * u, y + 20 * u];
     if (box[0] < 0 || box[2] > size || box[1] < 0 || box[3] > size) continue;
-    if (placed.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) continue;
+    if (placed.some((b) => overlap(box, b))) continue;
     placed.push(box);
     ctx.fillStyle = INK.paper;
     ctx.strokeStyle = INK.landmark;
@@ -161,15 +168,16 @@ function drawLandmarks(ctx: CanvasRenderingContext2D, size: number, map: MapData
       ctx.lineTo(x - 5 * u, y + 4 * u);
       ctx.closePath();
     } else ctx.arc(x, y, 4 * u, 0, Math.PI * 2);
-    ctx.fill();
+    if (halo) ctx.fill();
     ctx.stroke();
     ctx.lineWidth = 3.5 * u;
     ctx.strokeStyle = INK.paper;
-    ctx.strokeText(name, x, y + 6 * u);
+    if (halo) ctx.strokeText(name, x, y + 6 * u);
     ctx.fillStyle = INK.landmark;
     ctx.fillText(name, x, y + 6 * u);
   }
   ctx.restore();
+  return placed;
 }
 
 function drawRailTicks(ctx: CanvasRenderingContext2D, pts: Pt[], size: number): void {
@@ -206,58 +214,140 @@ function drawHintRoads(ctx: CanvasRenderingContext2D, size: number, map: MapData
     ctx.stroke();
   }
   ctx.setLineDash([]);
-  labelRoads(
-    ctx,
-    size,
-    map.named.filter((r) => r.cls === 'major'),
-  );
+}
+
+/** The printed main roads' names, where they fit. */
+const hintNames = (map: MapData): StreetNames => ({ lines: map.named.filter((r) => r.cls === 'major') });
+
+interface StreetNames {
+  lines: Road[];
+  /** These streets must be named, in this colour each; the others only where there is room. */
+  must?: Map<string, string>;
 }
 
 /**
- * One label per road name, on its longest straight stretch, where it fits. With `always`, a name
- * that doesn't fit is written level at that stretch instead, for streets that must be named.
+ * One label per street name, along a stretch of the street straight enough to carry it, clear of
+ * everything in `taken`: landmarks, the pin, and the names already written. A name with no such
+ * stretch is left out, unless the street must be named: then it goes where it covers the least, or
+ * level beside the street if no stretch is long enough.
  */
-function labelRoads(ctx: CanvasRenderingContext2D, size: number, lines: Road[], always = false): void {
+function labelRoads(ctx: CanvasRenderingContext2D, size: number, { lines, must }: StreetNames, taken: Box[]): void {
   const t = textUnit(size);
-  const best = new Map<string, { a: Pt; b: Pt; len: number }>();
+  const u = unit(size);
+  const placed: Box[] = [...taken, [size / 2 - 8 * u, size / 2 - 23 * u, size / 2 + 8 * u, size / 2]];
+  const byName = new Map<string, [number, number][][]>();
   for (const r of lines) {
     if (!r.name) continue;
-    for (let i = 0; i + 1 < r.pts.length; i++) {
-      const a = r.pts[i]!;
-      const b = r.pts[i + 1]!;
-      const len = Math.hypot(b.x - a.x, b.y - a.y);
-      if (len > (best.get(r.name)?.len ?? 0)) best.set(r.name, { a, b, len });
-    }
+    const px = r.pts.map((p) => toPx(p, size));
+    const list = byName.get(r.name);
+    if (list) list.push(px);
+    else byName.set(r.name, [px]);
   }
+  ctx.save();
   ctx.font = `500 ${11.5 * t}px ${FONT}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  for (const [name, { a, b }] of best) {
-    const [ax, ay] = toPx(a, size);
-    const [bx, by] = toPx(b, size);
-    const fits = ctx.measureText(name).width <= Math.hypot(bx - ax, by - ay) * 0.9;
-    if (!fits && !always) continue;
-    let angle = fits ? Math.atan2(by - ay, bx - ax) : 0;
-    if (angle > Math.PI / 2) angle -= Math.PI;
-    if (angle < -Math.PI / 2) angle += Math.PI;
-    let cx = (ax + bx) / 2;
-    let cy = (ay + by) / 2;
-    if (!fits) {
-      // A level label can stick out past the sheet's edge; keep it whole.
-      const half = ctx.measureText(name).width / 2 + 4 * t;
-      cx = Math.min(Math.max(cx, half), size - half);
-      cy = Math.min(Math.max(cy, 16 * t), size - 4 * t);
+  ctx.lineJoin = 'round';
+  // The streets that must be named get first pick of the room.
+  const names = [...byName].sort(([a], [b]) => Number(must?.has(b) ?? false) - Number(must?.has(a) ?? false));
+  for (const [name, paths] of names) {
+    const color = must?.get(name);
+    const width = ctx.measureText(name).width;
+    let best: Spot | null = null;
+    const spots = paths.map((path) => spotsAlong(path, width, t));
+    const longest = Math.max(...spots.map((s) => s.length));
+    for (const { spots: list, length } of spots) {
+      for (const spot of list) {
+        // On the street proper rather than on a side branch that shares its name.
+        spot.cost += cover(spot.boxes, placed, size) + 3 * (1 - length / longest);
+        if (!best || spot.cost < best.cost) best = spot;
+      }
     }
+    if ((!best || best.cost >= COVERED) && !color) continue;
+    if (!best) {
+      for (const [x, y] of paths.flat()) {
+        // A level label can stick out past the sheet's edge; keep it whole.
+        const cx = Math.min(Math.max(x, width / 2 + 4 * t), size - width / 2 - 4 * t);
+        const cy = Math.min(Math.max(y - 9 * t, 9 * t), size - 9 * t);
+        const boxes: Box[] = [[cx - width / 2, cy - 7 * t, cx + width / 2, cy + 7 * t]];
+        const cost = cover(boxes, placed, size);
+        if (!best || cost < best.cost) best = { x: cx, y: cy, angle: 0, boxes, cost };
+      }
+    }
+    if (!best) continue;
+    placed.push(...best.boxes);
     ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate(angle);
+    ctx.translate(best.x, best.y);
+    ctx.rotate(best.angle);
     ctx.lineWidth = 4 * t;
     ctx.strokeStyle = INK.paper;
-    ctx.strokeText(name, 0, -7 * t);
-    ctx.fillStyle = INK.label;
-    ctx.fillText(name, 0, -7 * t);
+    ctx.strokeText(name, 0, 0);
+    ctx.fillStyle = color ?? INK.label;
+    ctx.fillText(name, 0, 0);
     ctx.restore();
   }
+  ctx.restore();
+}
+
+/** Somewhere a street's name could go: its centre and angle, and the space it would take. */
+interface Spot {
+  x: number;
+  y: number;
+  angle: number;
+  boxes: Box[];
+  /** Lower is better; COVERED and up means it covers something. */
+  cost: number;
+}
+
+const COVERED = 10;
+
+/** How much of a label would cover something or fall off the sheet, in COVERED per box. */
+const cover = (boxes: Box[], placed: Box[], size: number) =>
+  COVERED *
+  boxes.filter((b) => b[0] < 0 || b[1] < 0 || b[2] > size || b[3] > size || placed.some((q) => overlap(b, q))).length;
+
+/** Places for a label of this width along a line, on either side, preferring straight stretches near its middle. */
+function spotsAlong(path: [number, number][], width: number, t: number): { spots: Spot[]; length: number } {
+  const along = [0];
+  for (let i = 1; i < path.length; i++) {
+    along.push(along[i - 1]! + Math.hypot(path[i]![0] - path[i - 1]![0], path[i]![1] - path[i - 1]![1]));
+  }
+  const total = along[along.length - 1]!;
+  const point = (d: number): [number, number] => {
+    let i = 1;
+    while (i < along.length - 1 && along[i]! < d) i++;
+    const span = along[i]! - along[i - 1]!;
+    const f = span ? (d - along[i - 1]!) / span : 0;
+    const [a, b] = [path[i - 1]!, path[i]!];
+    return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+  };
+  const spots: Spot[] = [];
+  const need = width * 1.1;
+  for (let from = 0; from + need <= total; from += 8 * t) {
+    const a = point(from);
+    const b = point(from + need);
+    const chord = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const bend = 1 - chord / need;
+    // Much more of a bend and the straight text visibly leaves the street.
+    if (bend > 0.03) continue;
+    let angle = Math.atan2(b[1] - a[1], b[0] - a[0]);
+    if (angle > Math.PI / 2) angle -= Math.PI;
+    if (angle < -Math.PI / 2) angle += Math.PI;
+    for (const side of [-1, 1]) {
+      const x = (a[0] + b[0]) / 2 - Math.sin(angle) * side * 8 * t;
+      const y = (a[1] + b[1]) / 2 + Math.cos(angle) * side * 8 * t;
+      // A tilted label's space, as a row of small boxes.
+      const n = Math.max(1, Math.ceil(width / (12 * t)));
+      const boxes = Array.from({ length: n }, (_, i): Box => {
+        const d = ((i + 0.5) / n - 0.5) * width;
+        const [cx, cy] = [x + Math.cos(angle) * d, y + Math.sin(angle) * d];
+        return [cx - 6 * t, cy - 6 * t, cx + 6 * t, cy + 6 * t];
+      });
+      const offMiddle = Math.abs(from + need / 2 - total / 2) / total;
+      spots.push({ x, y, angle, boxes, cost: bend * 30 + offMiddle + (side > 0 ? 0.3 : 0) });
+    }
+  }
+  return { spots, length: total };
 }
 
 export function drawPin(ctx: CanvasRenderingContext2D, size: number): void {
@@ -348,7 +438,9 @@ export function drawBase(
     if (printedFor(mode) === 'major') drawHintRoads(ctx, size, map);
     drawPrintedStreets(ctx, size, printed);
     drawAnswered(ctx, size, map, answered);
-    drawLandmarks(ctx, size, map);
+    const taken = drawLandmarks(ctx, size, map);
+    if (printedFor(mode) === 'major') labelRoads(ctx, size, hintNames(map), taken);
+    labelRoads(ctx, size, namesOf(map, new Map(answered.map((n) => [n, INK.label]))), taken);
   }
   drawFurniture(ctx, size);
 }
@@ -369,9 +461,14 @@ function drawAnswered(ctx: CanvasRenderingContext2D, size: number, map: MapData,
     path(ctx, r.pts, size);
     ctx.stroke();
   }
-  labelRoads(ctx, size, lines, true);
   ctx.restore();
 }
+
+/** The lines of the streets that must be named, with the colour of each name. */
+const namesOf = (map: MapData, must: Map<string, string>): StreetNames => ({
+  lines: map.named.filter((r) => r.name && must.has(r.name)),
+  must,
+});
 
 /** The side streets printed on the Side streets level: thin, solid, unnamed. */
 function drawPrintedStreets(ctx: CanvasRenderingContext2D, size: number, printed: Piece[]): void {
@@ -412,25 +509,31 @@ export function drawResult(
   drawPaper(ctx, size);
   // Every level reveals the buildings, so each street sits in its blocks.
   drawContext(ctx, size, map, true);
-  // Under the result ink, so their paper halos don't cut through it.
-  drawLandmarks(ctx, size, map);
-  if (printedFor(mode) === 'major') drawHintRoads(ctx, size, map);
-  drawPrintedStreets(ctx, size, result.printed);
   // The round only scored the streets it asked for; the rest of the network goes in faintly, so
   // the reveal reads as the whole map.
   if (mode === 'quiz') drawNetwork(ctx, size, map);
+  // Under the result ink, so their paper halos don't cut through it.
+  const taken = drawLandmarks(ctx, size, map);
+  if (printedFor(mode) === 'major') drawHintRoads(ctx, size, map);
+  drawPrintedStreets(ctx, size, result.printed);
   drawAnswer(ctx, size, result, strokes, progress);
-  if (mode === 'quiz') {
-    const names = result.streets.map((s) => s.name);
-    labelRoads(
-      ctx,
-      size,
-      map.named.filter((r) => r.name && names.includes(r.name)),
-      true,
-    );
-  }
+  drawLandmarks(ctx, size, map, false);
+  const names = namesOf(map, resultNames(mode, result));
+  if (printedFor(mode) === 'major') names.lines.push(...hintNames(map).lines);
+  labelRoads(ctx, size, names, taken);
   drawPin(ctx, size);
   drawFurniture(ctx, size);
+}
+
+/**
+ * The streets to name on the reveal: every one asked for on the one-street-at-a-time level, and
+ * otherwise the ones the panel lists, so the player can find them. Blue for the ones they knew.
+ */
+function resultNames(mode: Mode, result: ScoreResult): Map<string, string> {
+  const { best, forgot } = highlights(result);
+  const listed = mode === 'quiz' ? result.streets.map((s) => s.name) : [...best, ...forgot];
+  const known = new Set(result.streets.filter((s) => s.recall >= KNOWN).map((s) => s.name));
+  return new Map(listed.map((n) => [n, known.has(n) ? INK.remembered : INK.label]));
 }
 
 /** Every street on the map, paler than the forgotten grey, the big roads a little wider. */

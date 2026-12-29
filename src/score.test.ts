@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Pt } from './geo';
 import type { Road } from './osm';
-import { scoreDrawing } from './score';
+import { highlights, scoreDrawing, verdict } from './score';
 
 const line = (x0: number, y0: number, x1: number, y1: number): Pt[] => [
   { x: x0, y: y0 },
@@ -300,5 +300,22 @@ describe('scoreDrawing', () => {
     const withMajor = [...roads, road(line(-400, 200, 400, 200), 'major', 'Big Rd')];
     const r = scoreDrawing(withMajor, [line(-400, 200, 400, 200)], 'none');
     expect(r.recall).toBeCloseTo(1 / 3, 2);
+  });
+});
+
+describe('verdict', () => {
+  const r = scoreDrawing([road(line(-400, 0, 400, 0), 'minor', 'East St')], [line(-400, 0, -200, 0)], 'none');
+
+  it('only calls everything real when it was', () => {
+    expect(verdict({ ...r, precision: 1, recall: 0.2, score: 33 }, true)).toMatch(/^Everything you drew is real/);
+    expect(verdict({ ...r, precision: 0.75, recall: 0.2, score: 32 }, true)).toMatch(/^Most of what you drew is real/);
+  });
+});
+
+describe('highlights', () => {
+  it('lists the streets known and forgotten, and leaves out the half-known', () => {
+    const roads = [0, 150, 300].map((y, i) => road(line(-400, y, 400, y), 'minor', `St ${i}`, true));
+    const r = scoreDrawing(roads, [line(-400, 0, 400, 0), line(-400, 150, 0, 150)], 'none');
+    expect(highlights(r)).toEqual({ best: ['St 0'], forgot: ['St 2'] });
   });
 });

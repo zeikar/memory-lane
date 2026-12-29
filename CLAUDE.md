@@ -30,11 +30,14 @@ rest.
 - `src/osm.ts`: map data (vector tiles to `MapData`), landmarks, place search (Nominatim).
 - `src/score.ts`: scoring and the verdict line. Read [docs/scoring.md](docs/scoring.md) before
   changing it.
-- `src/quiz.ts`: the one-street-at-a-time level: picking the questions, the answer and round
-  verdict lines, and combining the answers into one result.
+- `src/quiz.ts`: the one-street-at-a-time level: picking the questions, working out what a missed
+  answer was instead (`findSlip`), the answer and round verdict lines, and combining the answers into
+  one result.
+- `src/challenge.ts`: challenge links: encoding a round into one, and checking one that comes in.
+- `src/history.ts`: places played and best scores, in local storage.
 - `src/sheet.ts`: everything drawn on the canvas, for the drawing screen and the reveal. `INK`
   holds the canvas colours.
-- `src/card.ts`: the 1200×675 share image.
+- `src/card.ts`: the 1200×675 share image. `public/og.png`, the link preview, is one of these.
 - `src/main.ts`: screens (start, loading, draw, result), pointer input, undo, reveal animation.
 - `src/style.css`: page styles. Colour tokens on `:root`; the legend colours mirror `INK`.
 - `e2e/round.spec.ts`: the rounds the browser tests play, on the made-up town in `e2e/town.ts`, with
@@ -108,27 +111,58 @@ names the district (`areaLabel`, never a street), but its map still shows the ar
 and the start screen's fine print says so. If data handling changes, keep that fine print and the
 README's Data section accurate.
 
+Search results and the Start button show the name searched for (`Place.name`), which can be an
+address; anything that leaves the browser uses the district (`Place.label`).
+
+A challenge link carries its round after the `#`, base64url JSON, and its location is rounded like
+"Use my location". So the friend's sheet can sit up to about 50 m off the sender's; the landmarks
+move with it, and quiz streets are matched by name. GA4 records the full address, on load and on
+history changes, so the inline script in `index.html` moves the payload into `history.state` both at
+load and on `popstate` (which is what a link opened in the same tab fires), and is registered before
+the analytics script. Keep that order. main.ts reads it from the history entry (`syncChallenge`), so
+Back and a reload show the right challenge. A link is untrusted input: `decodeChallenge` checks
+every field, and its text only ever goes in as `textContent`.
+
+### Best scores and retries
+
+`recordScore` runs once per finished round. "Retry missed" asks only the questions scored under
+`MISSED`, so its score isn't one for the place: it isn't recorded, and can't be sent as a challenge.
+Storage can be blocked, and then the game just doesn't remember.
+
 ### Input and accessibility
 
 - One pointer draws at a time (`pointerId` in main.ts); a second finger or a palm is ignored.
+- Pointer events are taken on `#sheet-wrap`, whose `::after` reaches 14 px past the sheet while
+  drawing: a stroke begun a pixel outside used to be lost, and most streets run off the edge. What
+  runs over the edge is clipped when the stroke ends, or it would count as imaginary.
 - Undo, Clear and Reveal are ignored mid-stroke.
 - A round has its own history entry, so the browser's Back (a phone's back gesture) and the
   header's Change both return to the start screen, with the place and help level still picked.
-  Leaving a drawing that hasn't been revealed asks first.
+  Leaving a drawing that hasn't been revealed asks first, and so does a reload.
+- What the start screen has to say goes in `#note`, right under the search box. Below the Start button
+  it was off the screen, on desktop too, and a failed search looked like a dead button.
+- Checking an answer swaps the drawing tools for the colour legend in the same cell of the toolbar,
+  and the prompt keeps room for a second line, so the button stays under the pointer (unless a long
+  street name wraps too).
+- A search or location reply that arrives after a place was picked or a round began is dropped
+  (`lookup`), or it would rename the round and file its score under the wrong place.
 - The count-up score isn't a live region. The final result is announced once through `#announce`,
   and focus moves with `preventScroll: true`, or phones scroll the sheet away during the reveal.
 - `prefers-reduced-motion` skips the reveal animation.
 
 ### Look
 
-A green self-healing cutting mat (page background) under an engineering pad (the sheet): pale
-green grid every 100 m, graphite strokes, one tomato red for the pin, score and primary buttons.
-The reveal colours are blue (remembered), grey (forgotten; faint for non-key alleys) and orange
-highlighter (imaginary). On the one-street-at-a-time level, earlier answers are printed in the
-hint grey with their names, and a checked answer's missed stretches use the darker label grey so
-they stand out from them. Its final reveal draws the rest of the network underneath in
-`INK.network`, paler than forgotten, since those streets weren't asked for. The UI copy is English; place and street names come out in the local
-language. In page copy, keep the tone plain and a little dry, like the verdict lines in `score.ts`.
+A green self-healing cutting mat (page background) under an engineering pad (the sheet): pale green
+grid every 100 m, graphite strokes, one tomato red for the pin, score and primary buttons. The
+reveal colours are blue (remembered), grey (forgotten; faint for non-key alleys) and orange
+highlighter (imaginary). On the one-street-at-a-time level, earlier answers are printed in the hint
+grey with their names, and a checked answer's missed stretches use the darker label grey so they
+stand out from them. Its final reveal draws the rest of the network underneath in `INK.network`,
+paler than forgotten, since those streets weren't asked for. The other levels' reveal names the
+streets the panel lists (`highlights`). Street names (`labelRoads`) are placed last, on whichever
+straight stretch is clear of the landmarks, the pin and each other. The UI copy is English; place
+and street names come out in the local language. In page copy, keep the tone plain and a little dry,
+like the verdict lines in `score.ts`.
 
 ## Verifying a change
 

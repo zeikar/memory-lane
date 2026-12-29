@@ -192,6 +192,8 @@ button:disabled {
   font-size: clamp(2rem, 6vw, 3.1rem);
   line-height: 1.05;
   letter-spacing: -0.02em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
   margin: 0 0 14px;
 }
 
@@ -223,6 +225,8 @@ button:disabled {
   padding: 11px 18px;
   background: var(--paper);
   color: var(--graphite);
+  /* The page is dark but the box is paper, or the clear button comes out white on white. */
+  color-scheme: light;
 }
 
 .search input::placeholder {
@@ -276,42 +280,86 @@ button:disabled {
 
 .modes {
   border: 0;
-  margin: 24px 0 24px;
+  margin: 24px 0;
   padding: 0;
-  display: grid;
+}
+
+.pills {
+  display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
-.mode {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  column-gap: 12px;
-  align-items: baseline;
-  padding: 12px 14px;
-  border-radius: 12px;
-  box-shadow: inset 0 0 0 1px rgba(233, 240, 230, 0.18);
+.pill {
+  position: relative;
+  display: inline-flex;
+  gap: 8px;
+  max-width: 100%;
+  border: 0;
+  border-radius: 999px;
+  padding: 8px 14px;
+  background: transparent;
+  box-shadow: inset 0 0 0 1px rgba(233, 240, 230, 0.35);
+  font-weight: 500;
   cursor: pointer;
 }
 
-.mode:has(input:checked) {
-  box-shadow: inset 0 0 0 2px var(--mat-ink);
+.pill:hover {
   background: var(--mat-deep);
 }
 
-.mode input {
-  accent-color: var(--red);
-  margin: 0;
-  grid-row: span 2;
-  align-self: center;
+.pill:has(input:checked),
+.pill[aria-pressed='true'] {
+  background: var(--paper);
+  color: var(--graphite);
 }
 
-.mode-name {
-  font-weight: 600;
+.pill:has(input:focus-visible) {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* The pill shows the choice; the radio stays for the keyboard and screen readers. */
+.pill input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.pill span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pill-score {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.quick {
+  margin-top: 16px;
+}
+
+.quick-title {
+  margin: 0 0 8px;
+  color: var(--mat-soft);
+}
+
+.quick-title .link {
+  margin-left: 8px;
+  font-size: 0.85rem;
 }
 
 .mode-desc {
   color: var(--mat-soft);
-  font-size: 0.92rem;
+  font-size: 0.95rem;
+  margin: 10px 0 0;
+  /* Two lines on most screens, so the Start button holds still between levels. */
+  min-height: 3em;
 }
 
 .start .primary {
@@ -320,14 +368,23 @@ button:disabled {
   font-size: 1.05rem;
 }
 
-.error {
-  color: #ffb3a8;
-  min-height: 1.5em;
-  margin: 10px 0 0;
+.own-place {
+  display: block;
+  margin: 10px auto 0;
+  color: var(--mat-soft);
 }
 
-.error:empty {
-  min-height: 0;
+.note {
+  margin: 8px 0 0;
+  color: var(--mat-soft);
+}
+
+.note:empty {
+  margin: 0;
+}
+
+.note.error {
+  color: #ffb3a8;
 }
 
 .fineprint {
@@ -339,8 +396,8 @@ button:disabled {
 /* Play */
 
 .prompt {
-  width: var(--sheet);
-  min-width: 280px;
+  /* Wider than the small sheet of a landscape phone, or the line under an answer wraps and moves it. */
+  width: max(var(--sheet), min(100%, 480px));
   /* A stroke started just off the sheet would otherwise select the question. */
   user-select: none;
 }
@@ -359,7 +416,9 @@ button:disabled {
   flex-wrap: wrap;
   align-items: baseline;
   column-gap: 14px;
-  min-height: 2.6rem;
+  align-content: flex-start;
+  /* Room for the line under a checked answer, which often wraps, so the sheet doesn't move. */
+  min-height: 4.1rem;
   line-height: 1.15;
 }
 
@@ -385,7 +444,7 @@ button:disabled {
 
 /* The prompt takes a line above the sheet, so the sheet gives up that much height. */
 body[data-mode='quiz'][data-screen='draw'] .play {
-  --sheet: min(100%, calc(100dvh - 290px), 760px);
+  --sheet: min(100%, calc(100dvh - 310px), 760px);
 }
 
 
@@ -452,22 +511,28 @@ body[data-mode='quiz'][data-screen='draw'] .play {
   display: block;
   width: 100%;
   height: 100%;
-  touch-action: none;
-  cursor: crosshair;
   border-radius: 3px;
 }
 
-body[data-tool='eraser'] #sheet {
+/* Room to start a stroke just outside the sheet, where streets run off it. */
+body[data-screen='draw'] .sheet-wrap {
+  touch-action: none;
+  cursor: crosshair;
+}
+
+body[data-screen='draw'] .sheet-wrap::after {
+  content: '';
+  position: absolute;
+  inset: -14px;
+}
+
+body[data-tool='eraser'][data-screen='draw'] .sheet-wrap {
   cursor: cell;
 }
 
 /* A checked answer is on the sheet; nothing can be drawn until the next question. After the
    eraser rule, which it overrides. */
-body[data-checked] #sheet {
-  cursor: default;
-}
-
-body[data-screen='result'] #sheet {
+body[data-checked][data-screen='draw'] .sheet-wrap {
   cursor: default;
 }
 
@@ -506,6 +571,41 @@ body[data-screen='result'] #sheet {
   padding: 9px 16px;
 }
 
+/* Tools and legend share one cell, so swapping them doesn't move the button beside them. */
+.tray {
+  display: grid;
+  align-items: center;
+}
+
+.tray > * {
+  grid-area: 1 / 1;
+}
+
+.tools {
+  display: flex;
+  gap: 6px;
+}
+
+.toolbar .legend {
+  justify-content: center;
+  padding: 0 14px;
+  visibility: hidden;
+  color: var(--graphite);
+}
+
+body[data-checked] .toolbar .legend {
+  visibility: visible;
+}
+
+body[data-checked] .tools {
+  visibility: hidden;
+}
+
+/* Skip and Check hold one width, or the button would jump under the pointer after a stroke. */
+.toolbar #reveal {
+  min-width: 150px;
+}
+
 .tool:hover:not(:disabled) {
   background: var(--paper-edge);
 }
@@ -527,6 +627,15 @@ body[data-screen='result'] .play {
 
 .panel {
   width: 100%;
+}
+
+/* Beside the sheet and its legend on a wide screen, below both on a narrow one. */
+body[data-screen='result'] .panel {
+  grid-area: 1 / 2 / span 2;
+}
+
+body[data-screen='result'] .play {
+  row-gap: 14px;
 }
 
 .score {
@@ -557,6 +666,20 @@ body[data-screen='result'] .play {
   line-height: 1.25;
   margin: 14px 0 20px;
   max-width: 24ch;
+}
+
+.verdict:has(+ .compare:not(:empty)) {
+  margin-bottom: 4px;
+}
+
+.compare {
+  margin: 0 0 20px;
+  color: var(--mat-soft);
+  font-weight: 500;
+}
+
+.compare:empty {
+  display: none;
 }
 
 .stats {
@@ -627,7 +750,7 @@ body[data-screen='result'] .play {
 
 .legend {
   list-style: none;
-  margin: 0 0 22px;
+  margin: 0;
   padding: 0;
   display: flex;
   flex-wrap: wrap;
@@ -648,6 +771,11 @@ body[data-screen='result'] .play {
 .sw.remembered {
   background: var(--remembered);
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.4);
+}
+
+/* A checked answer's missed stretches are darker than the final reveal's (INK.label). */
+.sw.missed {
+  background: #5f6d5e;
 }
 
 .sw.forgotten {
@@ -671,6 +799,14 @@ body[data-screen='result'] .play {
 }
 
 @media (max-width: 760px) {
+  .start {
+    padding-top: 4px;
+  }
+
+  .lede {
+    margin-bottom: 20px;
+  }
+
   .bar {
     grid-template-columns: 1fr auto;
   }
@@ -702,8 +838,22 @@ body[data-screen='result'] .play {
     max-width: 560px;
   }
 
+  body[data-screen='result'] .panel {
+    grid-area: auto;
+  }
+
   .toolbar {
     border-radius: 20px;
+  }
+
+  .prompt-text {
+    min-height: 3.7rem;
+  }
+}
+
+@media (max-width: 360px) {
+  .tool {
+    padding: 9px 11px;
   }
 }
 
@@ -715,6 +865,7 @@ body[data-screen='result'] .play {
   }
 
   body[data-screen='result'] .panel {
+    grid-area: auto;
     max-width: var(--sheet);
   }
 }

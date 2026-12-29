@@ -15,5 +15,7 @@ export default defineConfig({
     // The production build, since that is what gets deployed.
     command: 'npm run build && npm run preview -- --port 5199 --strictPort',
     url: 'http://localhost:5199/memory-lane/',
+    // Shows a type error from the build; without it the run only says the server didn't start.
+    stdout: 'pipe',
   },
 });

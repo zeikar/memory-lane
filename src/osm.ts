@@ -314,7 +314,9 @@ export async function fetchMap(center: LatLon, half: number): Promise<MapData> {
 
 export interface Place {
   center: LatLon;
-  /** Neighbourhood-level name for the header and share card. Never a street address. */
+  /** What was searched for, such as a station. Shown to the player only: it can be an address. */
+  name: string;
+  /** Neighbourhood-level name for the header, share card and challenge link. Never a street address. */
   label: string;
   /** Longer name to tell search results apart. */
   detail: string;
@@ -323,6 +325,8 @@ export interface Place {
 interface NominatimResult {
   lat: string;
   lon: string;
+  /** Empty for a plain address. */
+  name?: string;
   display_name: string;
   address?: Record<string, string>;
 }
@@ -339,11 +343,8 @@ export function areaLabel(address: Record<string, string> | undefined, fallback:
 }
 
 function toPlace(r: NominatimResult): Place {
-  return {
-    center: { lat: Number(r.lat), lon: Number(r.lon) },
-    label: areaLabel(r.address, r.display_name),
-    detail: r.display_name,
-  };
+  const label = areaLabel(r.address, r.display_name);
+  return { center: { lat: Number(r.lat), lon: Number(r.lon) }, name: r.name || label, label, detail: r.display_name };
 }
 
 export async function searchPlaces(query: string): Promise<Place[]> {
@@ -359,9 +360,10 @@ export async function reversePlace(center: LatLon): Promise<Place> {
     const res = await fetch(url, { headers: { 'Accept-Language': navigator.language || 'en' } });
     if (!res.ok) throw new Error(`Reverse lookup failed (${res.status})`);
     const r = (await res.json()) as NominatimResult;
-    return { center, label: areaLabel(r.address, r.display_name), detail: r.display_name };
+    const label = areaLabel(r.address, r.display_name);
+    return { center, name: label, label, detail: r.display_name };
   } catch {
     // The name is cosmetic; the game works without it.
-    return { center, label: 'Your neighbourhood', detail: '' };
+    return { center, name: 'Your neighbourhood', label: 'Your neighbourhood', detail: '' };
   }
 }

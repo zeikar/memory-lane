@@ -79,12 +79,31 @@ export async function makeCard(
     .slice(0, 3)
     .forEach((line, i) => ctx.fillText(line, x, below + 262 + i * 34));
 
-  ctx.fillStyle = MAT_SOFT;
+  ctx.font = `500 18px ${FONT}`;
+  let keyX = x;
+  for (const [color, text] of [
+    [INK.remembered, 'Remembered'],
+    [INK.forgotten, 'Forgotten'],
+    [INK.imaginary, 'Imaginary'],
+  ] as const) {
+    ctx.fillStyle = color;
+    ctx.fillRect(keyX, H - pad - 148, 22, 6);
+    ctx.fillStyle = MAT_SOFT;
+    ctx.fillText(text, keyX + 30, H - pad - 139);
+    keyX += 30 + ctx.measureText(text).width + 24;
+  }
   ctx.font = `500 22px ${FONT}`;
-  ctx.fillText(`Streets remembered ${pct(result.recall)}`, x, H - pad - 44);
+  ctx.fillText(`Streets remembered ${pct(result.recall)}`, x, H - pad - 100);
   // On the one-street-at-a-time level a line only counts on the street asked for.
   const lines = mode === 'quiz' ? 'Lines on the asked streets' : 'Lines on real streets';
-  ctx.fillText(`${lines} ${pct(result.precision)}`, x, H - pad - 12);
+  ctx.fillText(`${lines} ${pct(result.precision)}`, x, H - pad - 70);
+
+  ctx.fillStyle = MAT_INK;
+  ctx.font = `600 26px ${FONT}`;
+  ctx.fillText('zeikar.dev/memory-lane', x, H - pad - 24);
+  ctx.fillStyle = MAT_SOFT;
+  ctx.font = `500 15px ${FONT}`;
+  ctx.fillText('Map data © OpenStreetMap contributors, OpenFreeMap, OpenMapTiles', x, H - pad);
 
   return new Promise((resolve, reject) =>
     canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Could not create the image'))), 'image/png'),

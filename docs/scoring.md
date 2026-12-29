@@ -105,6 +105,22 @@ other real street is imaginary there. The fade past 18 m applies, and retraces a
 the full map (`keepStrokes` is shared). The round's score is the average of the questions (up to five); a
 skipped question scores 0.
 
+**Spurs aren't asked for.** A big street's name often covers stubs of the lanes off it. Tracing the
+whole of 동교로 scored 75 for leaving out stubs nobody would draw, and 어울마당로 79. `findSpurs` takes the
+street's longest runs off one at a time while they are at least 150 m (`MIN_RUN`); whatever is left
+is spurs, out of recall but still real for precision. Dead ends facing each other within 15 m
+(`GAP`) count as joined, since the tiles leave small gaps at junctions. Both sides of a dual
+carriageway are usually long runs, so they stay; a short stretch cut off at the sheet's corner can
+go, which only ever makes the question easier. This is only for this level: on the full map a spur
+is a small part of what's asked.
+
+**A miss says what went wrong** (`findSlip` in `src/quiz.ts`), for answers under 65 (`MISSED`). The
+fade stops at 40 m, about 14 px on a phone, so the right street drawn 50 m to one side scores near
+0, and used to be told "Not that one." The score stays; the line now says so. If the drawing scores
+65 or more against another street, it names that street, unless it is still to be asked. Otherwise
+the drawing is slid up to 120 m in eight directions, and if it then fits, the line gives the
+distance and direction.
+
 ## Attacks and the rule that closes each
 
 | Attack | Before the fix | Rule |

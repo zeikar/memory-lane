@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Pt } from './geo';
-import { answerLine, combine, pickQuestions, roundVerdict } from './quiz';
-import { type NamedStreet, scoreStreet } from './score';
+import { answerLine, combine, findSlip, pickQuestions, roundVerdict } from './quiz';
+import { type NamedStreet, findSpurs, readDrawing, scoreStreet, streetFit } from './score';
 
 const line = (x0: number, y0: number, x1: number, y1: number): Pt[] => [
   { x: x0, y: y0 },
@@ -88,5 +88,78 @@ describe('answerLine', () => {
     expect(answerLine(scoreStreet(asked, []), true)).toBe('Skipped.');
     expect(answerLine(scoreStreet(asked, [line(-400, 200, 400, 200)]), false)).toBe('Not that one.');
     expect(answerLine(scoreStreet(asked, [line(-400, 0, 400, 0)]), false)).toBe('Spot on.');
+  });
+});
+
+describe('findSlip', () => {
+  const main = street('Main St', 0);
+  const other = street('Other St', 200);
+  const pool = [main, other];
+
+  it('says which way, and about how far, a well-shaped line is off', () => {
+    expect(findSlip(main, [line(-400, 60, 400, 60)], pool, [])).toEqual({ kind: 'off', metres: 60, towards: 'north' });
+    const slip = findSlip(main, [line(-400, -90, 400, -90)], pool, []);
+    expect(slip).toEqual({ kind: 'off', metres: 90, towards: 'south' });
+    expect(answerLine(scoreStreet(main, [line(-400, -90, 400, -90)]), false, slip)).toBe('Right idea, about 90 m too far south.');
+  });
+
+  it('names the street drawn instead, unless it is still to be asked', () => {
+    const strokes = [line(-400, 200, 400, 200)];
+    const r = scoreStreet(main, strokes);
+    expect(answerLine(r, false, findSlip(main, strokes, pool, []))).toBe("That's Other St.");
+    expect(answerLine(r, false, findSlip(main, strokes, pool, ['Other St']))).toBe("That's a different street.");
+  });
+
+  it('has nothing to say about a good answer, a skip, or a line that fits nowhere', () => {
+    expect(findSlip(main, [line(-400, 0, 400, 0)], pool, [])).toBeNull();
+    expect(findSlip(main, [], pool, [])).toBeNull();
+    expect(findSlip(main, [line(0, -400, 0, 400)], pool, [])).toBeNull();
+  });
+});
+
+describe('findSpurs', () => {
+  const across = (x: number, y0: number, y1: number) => {
+    const pieces = [];
+    for (let y = y0; y < y1; y += 8) pieces.push({ a: { x, y }, b: { x, y: Math.min(y + 8, y1) } });
+    return pieces;
+  };
+
+  it("doesn't ask for short side branches that share the name, but counts them as real", () => {
+    const main = street('Main St', 0);
+    const stub = across(0, 0, 80);
+    const asked = { ...main, pieces: [...main.pieces, ...stub], length: main.length + 80 };
+    expect(findSpurs(asked.pieces).filter(Boolean)).toHaveLength(stub.length);
+    const r = scoreStreet(asked, [line(-400, 0, 400, 0)]);
+    expect(r.recall).toBe(1);
+    expect(r.streets[0]!.length).toBeCloseTo(800, 5);
+    expect(scoreStreet(asked, [line(-400, 0, 400, 0), line(0, 0, 0, 80)]).precision).toBeGreaterThan(0.99);
+  });
+
+  it('carries on over a small gap in the mapping', () => {
+    const [near, far] = [street('A', 0, -400, 0), street('A', 0, 12, 100)];
+    expect(findSpurs([...near.pieces, ...far.pieces]).some(Boolean)).toBe(false);
+    // A fragment shorter than the gap allowed, between two gaps, joins its neighbours and not itself.
+    const fragment = street('A', 0, 10, 16);
+    const rest = street('A', 0, 26, 110);
+    expect(findSpurs([...fragment.pieces, ...near.pieces, ...rest.pieces]).some(Boolean)).toBe(false);
+    const apart = street('A', 0, 40, 128);
+    expect(findSpurs([...near.pieces, ...apart.pieces]).filter(Boolean)).toHaveLength(apart.pieces.length);
+  });
+
+  it('keeps both sides of a dual carriageway, and all of a street with no long run', () => {
+    expect(findSpurs([...street('A', 0).pieces, ...street('A', 20).pieces]).some(Boolean)).toBe(false);
+    expect(findSpurs(across(0, 0, 100)).some(Boolean)).toBe(false);
+  });
+});
+
+describe('streetFit', () => {
+  it('agrees with scoreStreet on the drawing moved by as much', () => {
+    const main = street('Main St', 0);
+    const drawn = [line(-400, 70, 300, 50), line(0, 200, 100, 260)];
+    const fit = streetFit(main, readDrawing(drawn));
+    for (const [dx, dy] of [[0, 0], [0, -60], [30, -40]] as const) {
+      const moved = drawn.map((s) => s.map((p) => ({ x: p.x + dx, y: p.y + dy })));
+      expect(Math.abs(fit(dx, dy) - scoreStreet(main, moved).score)).toBeLessThanOrEqual(1);
+    }
   });
 });

@@ -307,15 +307,16 @@ function keepStrokes(strokes: Directed[][], creditOf: (p: Directed) => number) {
   }
   const strokeIndex = new PieceIndex(FADE);
   strokeIndex.add(kept);
-  return { strokePieces, strokeIndex, drawn, onStreet };
+  return { strokePieces, strokeIndex, drawn, onStreet, kept };
 }
 
 /**
  * Scores a drawing of one street, for the one-street-at-a-time level: recall over that street,
  * precision against it alone, so a line along some other real street is imaginary here. Credit
- * fades past TOLERANCE as for any key street.
+ * fades past TOLERANCE as for any key street. Spurs (findSpurs) are real if drawn, but not asked for.
  */
 export function scoreStreet(street: NamedStreet, strokes: Pt[][]): ScoreResult {
+  const spurs = findSpurs(street.pieces);
   const target: Directed[] = street.pieces.map(({ a, b }) => {
     const len = dist(a, b) || 1;
     return { a, b, ux: (b.x - a.x) / len, uy: (b.y - a.y) / len };
@@ -327,12 +328,16 @@ export function scoreStreet(street: NamedStreet, strokes: Pt[][]): ScoreResult {
     (p) => credit(targetIndex.nearest(p, FADE)),
   );
   let remembered = 0;
-  const roadPieces: RoadPiece[] = target.map((p) => {
+  let length = 0;
+  const roadPieces: RoadPiece[] = target.map((p, i) => {
     const c = credit(strokeIndex.nearest(p, FADE));
-    remembered += dist(p.a, p.b) * c;
-    return { a: p.a, b: p.b, hit: c >= SHOWN_HIT, key: true };
+    if (!spurs[i]) {
+      length += dist(p.a, p.b);
+      remembered += dist(p.a, p.b) * c;
+    }
+    return { a: p.a, b: p.b, hit: c >= SHOWN_HIT, key: !spurs[i] };
   });
-  const recall = street.length > 0 ? remembered / street.length : 0;
+  const recall = length > 0 ? remembered / length : 0;
   const precision = drawn > 0 ? onStreet / drawn : 0;
   const f1 = recall + precision > 0 ? (2 * recall * precision) / (recall + precision) : 0;
   return {
@@ -341,9 +346,145 @@ export function scoreStreet(street: NamedStreet, strokes: Pt[][]): ScoreResult {
     precision,
     roadPieces,
     strokePieces,
-    streets: [{ ...street, recall }],
+    streets: [{ ...street, length, recall }],
     printed: [],
   };
+}
+
+/** A drawing made ready to be tried against many streets and positions. */
+export type Drawing = Pick<ReturnType<typeof keepStrokes>, 'kept' | 'strokeIndex' | 'drawn'>;
+export const readDrawing = (strokes: Pt[][]): Drawing => keepStrokes(strokes.map((s) => directed(s, SMOOTHING)), () => 0);
+
+/**
+ * What scoreStreet would give this drawing if it were moved by (dx, dy) metres. Nothing is indexed
+ * again per position, so a hundred of them cost a few milliseconds.
+ */
+export function streetFit(street: NamedStreet, { kept, strokeIndex, drawn }: Drawing): (dx: number, dy: number) => number {
+  const spurs = findSpurs(street.pieces);
+  const target = street.pieces.flatMap(({ a, b }) => directed([a, b], 0));
+  const asked = street.pieces.flatMap(({ a, b }, i) => (spurs[i] ? [] : directed([a, b], 0)));
+  const targetIndex = new PieceIndex(FADE);
+  targetIndex.add(target);
+  const length = asked.reduce((s, p) => s + dist(p.a, p.b), 0);
+  const moved = (p: Directed, dx: number, dy: number): Directed => ({
+    ...p,
+    a: { x: p.a.x + dx, y: p.a.y + dy },
+    b: { x: p.b.x + dx, y: p.b.y + dy },
+  });
+  const share = (ps: Directed[], index: PieceIndex, dx: number, dy: number, total: number) =>
+    total > 0 ? ps.reduce((s, p) => s + dist(p.a, p.b) * credit(index.nearest(moved(p, dx, dy), FADE)), 0) / total : 0;
+  return (dx, dy) => {
+    const precision = share(kept, targetIndex, dx, dy, drawn);
+    const recall = share(asked, strokeIndex, -dx, -dy, length);
+    return recall + precision > 0 ? Math.round((200 * recall * precision) / (recall + precision)) : 0;
+  };
+}
+
+/** A run of a street at least this long, in metres, is part of the street and not a spur off it. */
+const MIN_RUN = 150;
+/** Two dead ends facing each other this close, in metres, are one street with a gap in its mapping. */
+const GAP = 15;
+
+/**
+ * Marks the short side branches that carry a street's name. In Seoul a big street's name also covers
+ * stubs of the lanes off it: tracing the whole of 동교로 scored 75, for the stubs nobody would draw.
+ * The longest runs are taken off one at a time, so both sides of a dual carriageway and the halves
+ * of a street cut by the square's edge all stay; what is left once no run is MIN_RUN long is spurs.
+ */
+export function findSpurs(pieces: { a: Pt; b: Pt }[]): boolean[] {
+  const id = (p: Pt) => `${Math.round(p.x * 10)},${Math.round(p.y * 10)}`;
+  const ends = bridgeGaps(pieces, pieces.map((p) => [id(p.a), id(p.b)] as const));
+  const lengths = pieces.map((p) => dist(p.a, p.b));
+  const left = new Set(pieces.keys());
+  for (;;) {
+    const run = longestRun(ends, lengths, left);
+    if (run.reduce((s, i) => s + lengths[i]!, 0) < MIN_RUN) break;
+    for (const i of run) left.delete(i);
+  }
+  // A street with no run that long is all there is to ask for.
+  return pieces.map((_, i) => left.size < pieces.length && left.has(i));
+}
+
+/** Gives dead ends that face each other across a small gap the same name, so a run carries on over it. */
+function bridgeGaps(pieces: { a: Pt; b: Pt }[], ends: (readonly [string, string])[]): (readonly [string, string])[] {
+  const uses = new Map<string, number>();
+  for (const e of ends.flat()) uses.set(e, (uses.get(e) ?? 0) + 1);
+  const dead = pieces.flatMap((p, i) => {
+    const len = dist(p.a, p.b) || 1;
+    const [x, y] = [(p.b.x - p.a.x) / len, (p.b.y - p.a.y) / len];
+    // `out` points off the end of the street.
+    return [
+      { at: p.a, out: { x: -x, y: -y }, end: ends[i]![0] },
+      { at: p.b, out: { x, y }, end: ends[i]![1] },
+    ].filter((d) => uses.get(d.end) === 1);
+  });
+  const renamed = new Map<string, string>();
+  dead.forEach((d, i) => {
+    if (renamed.has(d.end)) return;
+    const facing = dead
+      .slice(i + 1)
+      .filter(
+        (e) =>
+          !renamed.has(e.end) &&
+          d.out.x * e.out.x + d.out.y * e.out.y <= -MIN_ALIGNMENT &&
+          // Ahead of this end, or a short fragment's two ends would face each other.
+          (e.at.x - d.at.x) * d.out.x + (e.at.y - d.at.y) * d.out.y > 0,
+      )
+      .sort((e, f) => dist(d.at, e.at) - dist(d.at, f.at))[0];
+    if (facing && dist(d.at, facing.at) <= GAP) renamed.set(facing.end, d.end).set(d.end, d.end);
+  });
+  return ends.map(([a, b]) => [renamed.get(a) ?? a, renamed.get(b) ?? b] as const);
+}
+
+/**
+ * The longest way through the pieces in `left`, as piece indices: from any point to the one farthest
+ * from it, then from there to the farthest again. Exact where the street has no loops, and close
+ * enough where it does.
+ */
+function longestRun(ends: (readonly [string, string])[], lengths: number[], left: Set<number>): number[] {
+  const at = new Map<string, number[]>();
+  for (const i of left) {
+    for (const e of ends[i]!) {
+      const list = at.get(e);
+      if (list) list.push(i);
+      else at.set(e, [i]);
+    }
+  }
+  const seen = new Set<string>();
+  let best: { run: number[]; length: number } = { run: [], length: 0 };
+  for (const start of at.keys()) {
+    if (seen.has(start)) continue;
+    const first = farthest(start, ends, lengths, at);
+    for (const e of first.reached) seen.add(e);
+    const second = farthest(first.end, ends, lengths, at);
+    if (second.length > best.length) best = second;
+  }
+  return best.run;
+}
+
+function farthest(start: string, ends: (readonly [string, string])[], lengths: number[], at: Map<string, number[]>) {
+  const dists = new Map([[start, 0]]);
+  const via = new Map<string, { from: string; piece: number }>();
+  const open = new Set([start]);
+  while (open.size) {
+    let here = '';
+    for (const e of open) if (!here || dists.get(e)! < dists.get(here)!) here = e;
+    open.delete(here);
+    for (const i of at.get(here)!) {
+      const [a, b] = ends[i]!;
+      const next = a === here ? b : a;
+      const d = dists.get(here)! + lengths[i]!;
+      if (d >= (dists.get(next) ?? Infinity)) continue;
+      dists.set(next, d);
+      via.set(next, { from: here, piece: i });
+      open.add(next);
+    }
+  }
+  let end = start;
+  for (const [e, d] of dists) if (d > dists.get(end)!) end = e;
+  const run: number[] = [];
+  for (let step = via.get(end); step; step = via.get(step.from)) run.push(step.piece);
+  return { end, run, length: dists.get(end)!, reached: dists.keys() };
 }
 
 /** A short piece of line with the unit direction it is matched by. */
@@ -463,8 +604,22 @@ export function verdict(r: ScoreResult, drewAnything: boolean): string {
   if (r.strokePieces.length === 0) return 'You traced the printed roads. The game is everything else.';
   if (r.score >= 80) return 'You could draw this place in your sleep.';
   if (r.recall >= 0.5 && r.precision < 0.5) return 'You remember the streets, and a few that never existed.';
-  if (r.precision >= 0.7 && r.recall < 0.4) return 'Everything you drew is real. There is just a lot more of it.';
+  if (r.precision >= 0.7 && r.recall < 0.4) {
+    return `${r.precision >= 0.95 ? 'Everything' : 'Most of what'} you drew is real. There is just a lot more of it.`;
+  }
   if (r.score >= 55) return 'You know the main drags, the alleys not so much.';
   if (r.score >= 30) return 'The broad strokes are there. The streets are negotiable.';
   return 'Your neighbourhood lives mostly in your imagination.';
 }
+
+/** The streets worth naming after a full-map round, a few of each, for the panel and on the map. */
+export function highlights(r: ScoreResult): { best: string[]; forgot: string[] } {
+  const named = r.streets.filter((s) => s.length >= 60);
+  return {
+    best: named.filter((s) => s.recall >= KNOWN).slice(0, 4).map((s) => s.name),
+    forgot: named.filter((s) => s.recall < 0.2).slice(0, 4).map((s) => s.name),
+  };
+}
+
+/** A street with this much of it remembered counts as known. */
+export const KNOWN = 0.6;

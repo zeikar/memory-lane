@@ -7,6 +7,10 @@ default you're asked for up to five of its named streets, one at a time, each ch
 every street you remember within 500 m at once, then reveal the real map and see which streets
 you remembered, which you forgot, and which ones exist only in your head.
 
+A miss tells you what went wrong: which street you drew instead, or how far off the right one was. You
+can retry just the streets you missed, and your best score at each place is kept in your browser.
+"Challenge a friend" makes a link to the same round with your score to beat.
+
 Play it at https://zeikar.dev/memory-lane/.
 
 ## How much help
@@ -16,7 +20,8 @@ hospitals, parks, schools and so on), plus parks, woods, rivers and railways.
 
 - **One street at a time**: up to five named streets, asked one by one and checked as you go. Each
   answer stays on the sheet, named, to help with the next. Each is scored against that street
-  alone, and the round's score is the average.
+  alone, and the round's score is the average. Short side branches that share the street's name
+  aren't asked for.
 - **Landmarks**: just those; draw every street you remember.
 - **Main roads**: plus the big roads (secondary and up), which are left out of the score.
 - **Side streets**: plus every street you aren't asked for, so you draw the through roads between
@@ -58,6 +63,12 @@ search uses [Nominatim](https://nominatim.org), and the font comes from Google F
 server of its own: scoring runs in the browser, and nothing you draw leaves your device unless you
 save the image. The published site counts page views with Google Analytics, and no drawing or place is
 sent. "Use my location" rounds your position to about 100 m before using it.
+
+The places you've played and your best scores are kept in your browser's local storage; "Forget
+them" on the start screen clears them. A challenge link holds the place (rounded to about 100 m),
+its district's name, the help level, your score and the streets asked. All of that sits after the
+`#`, which browsers don't send to servers, and the page takes it out of the address before analytics
+loads.
 
 ## Development
 
